@@ -1,15 +1,39 @@
 #include <stdio.h>
+#include <stdbool.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
-#include "driver/gpio.h"
-#include "esp_timer.h"
-#include "oled.h"
+#include "OLED.h"
 #include "LightSensor.h"
 #include "Buzzer.h"
 #include "DHT11.h"
+#include "Diode.h"
+#include "MQ7.h"
 
 static const char *TAG = "SMART_CLOCK";
+
+#define TEMP_THRESHOLD 30.0f
+#define ENCODER_STEPS_PER_REV 20
+
+// Struktura za deljene podatke između taskova
+typedef struct {
+    float temperature;
+    int humidity;
+    bool dht_valid;
+    int light_val;
+    int mq7_val;
+} system_state_t;
+
+static system_state_t sys_state = {
+    .temperature = 0.0f,
+    .humidity = 0,
+    .dht_valid = false,
+    .light_val = 0,
+    .mq7_val = 1
+};
+
+static SemaphoreHandle_t state_mutex = NULL;
 
 const char *menu_titles[] = {
     "Vreme",
@@ -18,181 +42,173 @@ const char *menu_titles[] = {
     "Osvetljenje",
     "CO2"
 };
-
-int current_index = 0;
 const int total_items = 5;
 
-#define LED_BLUE         GPIO_NUM_15
-#define LED_RED          GPIO_NUM_6
-#define LED_GREEN        GPIO_NUM_7
-
-#define ENC_CLK_PIN      GPIO_NUM_10
-#define ENC_DT_PIN       GPIO_NUM_11
-
-#define DHT11_PIN        GPIO_NUM_42
-
-#define TEMP_THRESHOLD   30.0
-
-// Čitanje rotacionog enkodera
-int read_rotary_encoder(void) {
-    static int last_clk_state = 1;
-
-    int current_clk_state = gpio_get_level(ENC_CLK_PIN);
-    int direction = 0;
-
-    if (current_clk_state != last_clk_state &&
-        current_clk_state == 0) {
-
-        if (gpio_get_level(ENC_DT_PIN) == 1) {
-            direction = 1;
-        } else {
-            direction = -1;
-        }
-    }
-
-    last_clk_state = current_clk_state;
-
-    return direction;
-}
-
-void app_main(void) {
-
-    i2c_master_dev_handle_t oled_dev;
-
-    // Inicijalizacija drajvera
-    oled_init(&oled_dev);
-    oled_clear(oled_dev);
-    light_sensor_init();
-    buzzer_init(); 
-
-    dht11_t dht_dev;
-    dht11_init(&dht_dev, DHT11_PIN);
-
-    gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << LED_BLUE) |
-                        (1ULL << LED_RED) |
-                        (1ULL << LED_GREEN),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = 0,
-        .pull_down_en = 0,
-        .intr_type = GPIO_INTR_DISABLE
-    };
-    gpio_config(&io_conf);
-
-    gpio_config_t enc_conf = {
-        .pin_bit_mask = (1ULL << ENC_CLK_PIN) |
-                        (1ULL << ENC_DT_PIN),
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = 1,
-        .pull_down_en = 0,
-        .intr_type = GPIO_INTR_DISABLE
-    };
-    gpio_config(&enc_conf);
-
-    oled_display_text(oled_dev, 0, "SMART SAT");
-
-    int last_index = -1;
-
-    float current_temp = 0.0;
-    int current_humid = 0;
-    int current_co2 = 650;
-
-    int dht_valid = 0;
-    int64_t last_dht_read = 0;
+// 1. TASK: Čitanje DHT11 senzora i kontrola alarma (svake 3 sekunde)
+void dht_task(void *pvParameters)
+{
+    int fail_count = 0;
 
     while (1) {
+        int hum = 0, temp = 0;
+        esp_err_t res = ESP_FAIL;
 
-        // Citanje enkodera
-        int enc = read_rotary_encoder();
+        // Zaključavamo mutex tokom samog čitanja (~4 ms) da OLED I2C ne bi ometao tajming
+        if (xSemaphoreTake(state_mutex, portMAX_DELAY) == pdTRUE) {
+            res = dht11_read(&hum, &temp);
 
-        if (enc != 0) {
-            current_index =
-                (current_index + enc + total_items) % total_items;
+            if (res == ESP_OK) {
+                fail_count = 0;
+                sys_state.temperature = (float)temp;
+                sys_state.humidity = hum;
+                sys_state.dht_valid = true;
 
-            ESP_LOGI(TAG, "Izabran meni: %s",
-                     menu_titles[current_index]);
+                ESP_LOGI(TAG, "DHT11 -> Temperatura: %.1f C, Vlaznost: %d%%",
+                         sys_state.temperature, sys_state.humidity);
+            } else {
+                fail_count++;
+                if (fail_count >= 3) {
+                    sys_state.dht_valid = false;
+                    ESP_LOGW(TAG, "DHT11 ne odgovara (%d uzastopnih gresaka)", fail_count);
+                }
+            }
+
+            if (sys_state.dht_valid && sys_state.temperature >= TEMP_THRESHOLD) {
+                buzzer_on();
+                ESP_LOGW(TAG, "ALARM! Temperatura: %.1f C", sys_state.temperature);
+            } else {
+                buzzer_off();
+            }
+
+            xSemaphoreGive(state_mutex);
         }
 
-        // DHT11
-        int64_t now = esp_timer_get_time();
+        vTaskDelay(pdMS_TO_TICKS(3000));
+    }
+}
 
-        if (now - last_dht_read >= 3000000) {
-            last_dht_read = now;
+// 2. TASK: Čitanje senzora svetlosti, MQ7 i kontrola LED dioda (svakih 200 ms)
+void light_task(void *pvParameters)
+{
+    while (1) {
+        int light = light_sensor_read();
+        int mq7 = mq7_read();
 
-            int hum = 0, temp = 0;
+        if (xSemaphoreTake(state_mutex, portMAX_DELAY) == pdTRUE) {
+            sys_state.light_val = light;
+            sys_state.mq7_val = mq7;
+            xSemaphoreGive(state_mutex);
+        }
 
-            if (dht11_read(&dht_dev, &hum, &temp) == ESP_OK) {
-                current_temp = (float)temp;
-                current_humid = hum;
-                dht_valid = 1;
+        if (light == 0) {
+            diode_set_color(false, true, false); // Zelena
+        } else {
+            diode_set_color(false, false, true); // Plava
+        }
 
-                ESP_LOGI(TAG,
-                         "DHT11 -> Temperatura: %.1f C, Vlaznost: %d%%",
-                         current_temp, current_humid);
-            } else {
-                dht_valid = 0;
-                ESP_LOGW(TAG, "Neuspesno citanje DHT11 senzora!");
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+
+// 3. TASK: Enkoder i osvežavanje OLED ekrana (svakih 20 ms)
+void ui_task(void *pvParameters)
+{
+    int current_index = 0;
+    int last_index = -1;
+    int encoder_steps = 0; // Ukupna pozicija u koracima (0 do 19)
+    char buffer[30];
+
+    // Koliko koraka enkodera pripada jednoj opciji (20 / 5 = 4 koraka = 72 stepena)
+    const int steps_per_item = ENCODER_STEPS_PER_REV / total_items;
+
+    oled_clear();
+    oled_display_text(0, "SMART SAT");
+
+    while (1) {
+        int enc = oled_read_encoder();
+
+        if (enc != 0) {
+            // Održavamo poziciju unutar jednog punog kruga (0 .. ENCODER_STEPS_PER_REV - 1)
+            encoder_steps = (encoder_steps + enc + ENCODER_STEPS_PER_REV) % ENCODER_STEPS_PER_REV;
+
+            // Svaka opcija zauzima jednak ugao kruga (360° / 5 = 72°)
+            current_index = encoder_steps / steps_per_item;
+
+            if (current_index != last_index) {
+                ESP_LOGI(TAG, "Izabran meni: %s (korak %d/%d)",
+                         menu_titles[current_index], encoder_steps, ENCODER_STEPS_PER_REV);
             }
         }
 
-        // Čitanje senzora svetlosti
-        int light_val = light_sensor_read();
-
-        
         if (current_index != last_index) {
-            oled_clear(oled_dev);
-            oled_display_text(oled_dev, 0, "SMART SAT");
+            oled_clear();
+            oled_display_text(0, "SMART SAT");
             last_index = current_index;
         }
 
-        char buffer[30];
-        oled_display_text(oled_dev, 2, menu_titles[current_index]);
+        oled_display_text(2, menu_titles[current_index]);
 
-       
+        // Preuzimanje trenutnih vrednosti senzora pod mutex-om
+        system_state_t local_state;
+        if (xSemaphoreTake(state_mutex, portMAX_DELAY) == pdTRUE) {
+            local_state = sys_state;
+            xSemaphoreGive(state_mutex);
+        }
+
         if (current_index == 0) {
             snprintf(buffer, sizeof(buffer), "Vreme: 12:30:45");
         } else if (current_index == 1) {
-            if (dht_valid) {
-                snprintf(buffer, sizeof(buffer), "Temp: %.1f C", current_temp);
+            if (local_state.dht_valid) {
+                snprintf(buffer, sizeof(buffer), "Temp: %.1f C", local_state.temperature);
             } else {
                 snprintf(buffer, sizeof(buffer), "DHT11 ERROR   ");
             }
         } else if (current_index == 2) {
-            if (dht_valid) {
-                snprintf(buffer, sizeof(buffer), "Vlaznost: %d%%", current_humid);
+            if (local_state.dht_valid) {
+                snprintf(buffer, sizeof(buffer), "Vlaznost: %d%%", local_state.humidity);
             } else {
                 snprintf(buffer, sizeof(buffer), "DHT11 ERROR   ");
             }
         } else if (current_index == 3) {
-            if (light_val == 0) {
+            if (local_state.light_val == 0) {
                 snprintf(buffer, sizeof(buffer), "Svetlo: Visoko ");
             } else {
                 snprintf(buffer, sizeof(buffer), "Svetlo: Nisko");
             }
         } else if (current_index == 4) {
-            snprintf(buffer, sizeof(buffer), "CO2: %d ppm   ", current_co2);
+            if (local_state.mq7_val >= 0) {
+                snprintf(buffer, sizeof(buffer), "CO2: %d ppm   ", local_state.mq7_val);
+            } else {
+                snprintf(buffer, sizeof(buffer), "MQ7 ERROR     ");
+            }
         }
 
-        oled_display_text(oled_dev, 4, buffer);
+        oled_display_text(4, buffer);
 
-        // Kontrola LED dioda
-        if (light_val == 0) {
-            gpio_set_level(LED_BLUE, 0);
-            gpio_set_level(LED_RED, 0);
-            gpio_set_level(LED_GREEN, 1);
-        } else {
-            gpio_set_level(LED_BLUE, 1);
-            gpio_set_level(LED_RED, 0);
-            gpio_set_level(LED_GREEN, 0);
-        }
-
-        if (dht_valid && current_temp >= TEMP_THRESHOLD) {
-            buzzer_on();
-            ESP_LOGW(TAG, "ALARM! Temperatura: %.1f C", current_temp);
-        } else {
-            buzzer_off();
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
+}
+
+void app_main(void)
+{
+    // Inicijalizacija drajvera
+    oled_init();
+    oled_clear();
+    light_sensor_init();
+    buzzer_init();
+    dht11_init();
+    diode_init();
+    mq7_init();
+
+    // Kreiranje mutex-a za bezbedno deljenje podataka
+    state_mutex = xSemaphoreCreateMutex();
+    if (state_mutex == NULL) {
+        ESP_LOGE(TAG, "Greska pri kreiranju mutex-a!");
+        return;
+    }
+
+    // Pokretanje FreeRTOS taskova
+    xTaskCreate(dht_task,   "dht_task",   4096, NULL, 2, NULL);
+    xTaskCreate(light_task, "light_task", 2048, NULL, 3, NULL);
+    xTaskCreate(ui_task,    "ui_task",    4096, NULL, 5, NULL);
 }

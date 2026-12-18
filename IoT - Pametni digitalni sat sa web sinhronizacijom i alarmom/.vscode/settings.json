@@ -19,17 +19,19 @@
       "inheritDefault": "hidden"
     }
   },
-  "clangd.path": "C:\\Espressif\\tools\\esp-clangd\\esp-21.1.3_20260408\\esp-clangd\\bin\\clangd.exe",
+  "clangd.path": "/home/student/.espressif/tools/esp-clangd/esp-21.1.3_20260408/esp-clangd/bin/clangd",
   "clangd.arguments": [
     "--background-index",
     "--query-driver=**",
-    "--compile-commands-dir=c:\\Users\\Luka\\RAF-Deljeni-Projekti\\IoT - Pametni digitalni sat sa web sinhronizacijom i alarmom\\build"
+    "--compile-commands-dir=/home/student/Projekat/RAF-Deljeni-Projekti/IoT - Pametni digitalni sat sa web sinhronizacijom i alarmom/build"
   ],
-  "idf.currentSetup": "C:\\esp\\v6.1\\esp-idf",
-  "idf.port": "COM3",
+  "idf.currentSetup": "/home/student/.espressif/v6.1/esp-idf",
+  "idf.port": "/dev/ttyACM0",
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
   ],
-  "idf.customExtraVars": {},
+  "idf.customExtraVars": {
+    "IDF_TARGET": "esp32s3"
+  },
   "idf.flashType": "UART"
 }
