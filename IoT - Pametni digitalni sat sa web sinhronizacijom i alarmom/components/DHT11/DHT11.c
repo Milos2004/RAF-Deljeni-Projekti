@@ -82,11 +82,11 @@ esp_err_t dht11_read(int *humidity, int *temperature)
         int duration = wait_for_state(0, 100);
         if (duration < 0) {
             portEXIT_CRITICAL(&dht_spinlock);
-            ESP_LOGE(TAG, "Timeout na bitu %d (cekanje LOW)", i);
+            //ESP_LOGE(TAG, "Timeout na bitu %d (cekanje LOW)", i);
             return ESP_ERR_TIMEOUT;
         }
 
-        if (duration > 40) {
+        if (duration > 50) {
             data[i / 8] |= (1 << (7 - (i % 8)));
         }
     }
@@ -104,4 +104,3 @@ esp_err_t dht11_read(int *humidity, int *temperature)
 
     return ESP_OK;
 }
-
