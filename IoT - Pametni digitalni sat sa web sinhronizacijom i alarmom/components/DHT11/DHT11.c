@@ -6,7 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 
-#define DHT11_GPIO GPIO_NUM_42
+#define DHT11_GPIO GPIO_NUM_16
 
 static const char *TAG = "DHT11";
 static portMUX_TYPE dht_spinlock = portMUX_INITIALIZER_UNLOCKED;
@@ -27,9 +27,9 @@ static int wait_for_state(int state, int timeout_us)
 esp_err_t dht11_init(void)
 {
     gpio_config_t config = {
-        .pin_bit_mask = (1ULL << DHT11_GPIO),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pin_bit_mask = 1ULL << DHT11_GPIO,
+        .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE
     };

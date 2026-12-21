@@ -1,9 +1,16 @@
 #include <stdio.h>
-#include <stdbool.h>
+#include <stdlib.h>
+#include <time.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+
 #include "esp_log.h"
+#include "esp_sntp.h"
+#include "nvs_flash.h"
+
+#include "wifi_manager.h"
 #include "OLED.h"
 #include "LightSensor.h"
 #include "Buzzer.h"
@@ -43,6 +50,17 @@ const char *menu_titles[] = {
     "CO2"
 };
 const int total_items = 5;
+
+static void init_sntp_time(void)
+{
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_setservername(1, "time.google.com");
+    esp_sntp_init();
+}
 
 // 1. TASK: Čitanje DHT11 senzora i kontrola alarma (svake 3 sekunde)
 void dht_task(void *pvParameters)
@@ -156,7 +174,17 @@ void ui_task(void *pvParameters)
         }
 
         if (current_index == 0) {
-            snprintf(buffer, sizeof(buffer), "Vreme: 12:30:45");
+            time_t now = 0;
+            struct tm timeinfo = {0};
+            time(&now);
+            localtime_r(&now, &timeinfo);
+
+            if (timeinfo.tm_year >= (2025 - 1900)) {
+                snprintf(buffer, sizeof(buffer), "Vreme: %02d:%02d:%02d",
+                         timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+            } else {
+                snprintf(buffer, sizeof(buffer), "Vreme: SYNC... ");
+            }
         } else if (current_index == 1) {
             if (local_state.dht_valid) {
                 snprintf(buffer, sizeof(buffer), "Temp: %.1f C", local_state.temperature);
@@ -200,6 +228,14 @@ void app_main(void)
     diode_init();
     mq7_init();
 
+    // NVS inicijalizacija pre Wi-Fi drajvera
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
     // Kreiranje mutex-a za bezbedno deljenje podataka
     state_mutex = xSemaphoreCreateMutex();
     if (state_mutex == NULL) {
@@ -211,4 +247,16 @@ void app_main(void)
     xTaskCreate(dht_task,   "dht_task",   4096, NULL, 2, NULL);
     xTaskCreate(light_task, "light_task", 2048, NULL, 3, NULL);
     xTaskCreate(ui_task,    "ui_task",    4096, NULL, 5, NULL);
+
+    // Pokretanje Wi-Fi managera i SNTP sinhronizacije
+    if (wifi_manager_init() == ESP_OK && wifi_manager_start() == ESP_OK) {
+        if (wifi_manager_wait_connected(15000) == ESP_OK) {
+            init_sntp_time();
+        } else {
+            ESP_LOGW(TAG, "Hotspot nije povezan za 15s; pokrecem SNTP u pozadini");
+            init_sntp_time();
+        }
+    } else {
+        ESP_LOGE(TAG, "Greska pri pokretanju wifi_manager-a");
+    }
 }
