@@ -5,7 +5,10 @@ od servo motora sa štapićem koji zajedno predstavljaju "golmana". Servo motor 
 
 ⬇️*Video prikazuje demonstraciju rada robota*⬇️
 
-https://github.com/user-attachments/assets/b16c01e2-4db8-43d0-9a62-14d58b1483cb
+
+https://github.com/user-attachments/assets/9e84902b-d240-4234-bafc-f62c4304fe55
+
+
 
 
 
