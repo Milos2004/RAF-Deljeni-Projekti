@@ -65,16 +65,22 @@ static void init_sntp_time(void)
 // 1. TASK: Čitanje DHT11 senzora i kontrola alarma (svake 3 sekunde)
 void dht_task(void *pvParameters)
 {
+    (void)pvParameters;
     int fail_count = 0;
+
+    // Kratak mir posle napajanja/reseta pre prvog start impulsa
+    vTaskDelay(pdMS_TO_TICKS(1500));
 
     while (1) {
         int hum = 0, temp = 0;
-        esp_err_t res = ESP_FAIL;
 
-        // Zaključavamo mutex tokom samog čitanja (~4 ms) da OLED I2C ne bi ometao tajming
-        if (xSemaphoreTake(state_mutex, portMAX_DELAY) == pdTRUE) {
+        esp_err_t res = dht11_read(&hum, &temp);
+        if (res == ESP_ERR_TIMEOUT) {
+            vTaskDelay(pdMS_TO_TICKS(1500));
             res = dht11_read(&hum, &temp);
+        }
 
+        if (xSemaphoreTake(state_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
             if (res == ESP_OK) {
                 fail_count = 0;
                 sys_state.temperature = (float)temp;
@@ -99,6 +105,8 @@ void dht_task(void *pvParameters)
             }
 
             xSemaphoreGive(state_mutex);
+        } else {
+            ESP_LOGW(TAG, "dht_task nije uspeo da uzme state_mutex");
         }
 
         vTaskDelay(pdMS_TO_TICKS(3000));
@@ -219,7 +227,22 @@ void ui_task(void *pvParameters)
 
 void app_main(void)
 {
-    // Inicijalizacija drajvera
+    // 1. NVS inicijalizacija
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    // 2. Mutex
+    state_mutex = xSemaphoreCreateMutex();
+    if (state_mutex == NULL) {
+        ESP_LOGE(TAG, "Greska pri kreiranju mutex-a!");
+        return;
+    }
+
+    // 3. Drajveri
     oled_init();
     oled_clear();
     light_sensor_init();
@@ -228,28 +251,10 @@ void app_main(void)
     diode_init();
     mq7_init();
 
-    // NVS inicijalizacija pre Wi-Fi drajvera
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(ret);
-
-    // Kreiranje mutex-a za bezbedno deljenje podataka
-    state_mutex = xSemaphoreCreateMutex();
-    if (state_mutex == NULL) {
-        ESP_LOGE(TAG, "Greska pri kreiranju mutex-a!");
-        return;
-    }
-
-    // Pokretanje FreeRTOS taskova
-    xTaskCreate(dht_task,   "dht_task",   4096, NULL, 2, NULL);
-    xTaskCreate(light_task, "light_task", 2048, NULL, 3, NULL);
-    xTaskCreate(ui_task,    "ui_task",    4096, NULL, 5, NULL);
-
-    // Pokretanje Wi-Fi managera i SNTP sinhronizacije
-    if (wifi_manager_init() == ESP_OK && wifi_manager_start() == ESP_OK) {
+    // 4. Wi-Fi + SNTP sa ispisom tačne greške
+    esp_err_t w_init = wifi_manager_init();
+    esp_err_t w_start = (w_init == ESP_OK) ? wifi_manager_start() : w_init;
+    if (w_init == ESP_OK && w_start == ESP_OK) {
         if (wifi_manager_wait_connected(15000) == ESP_OK) {
             init_sntp_time();
         } else {
@@ -257,6 +262,12 @@ void app_main(void)
             init_sntp_time();
         }
     } else {
-        ESP_LOGE(TAG, "Greska pri pokretanju wifi_manager-a");
+        ESP_LOGE(TAG, "wifi_manager greska: init=%s, start=%s",
+                 esp_err_to_name(w_init), esp_err_to_name(w_start));
     }
+
+    // 5. Tek na kraju taskovi (i dht_task zakucan na core 1)
+    xTaskCreatePinnedToCore(dht_task,   "dht_task",   4096, NULL, 2, NULL, 1);
+    xTaskCreatePinnedToCore(light_task, "light_task", 2048, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCore(ui_task,    "ui_task",    4096, NULL, 5, NULL, 0);
 }

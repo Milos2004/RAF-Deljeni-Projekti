@@ -1,28 +1,29 @@
-#include <stdio.h>
 #include "DHT11.h"
+#include <stdint.h>
 #include "driver/gpio.h"
-#include "rom/ets_sys.h"
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/portmacro.h"
+#include "esp_timer.h"
+#include "esp_rom_sys.h"
 
-#define DHT11_GPIO GPIO_NUM_16
+#define DHT11_GPIO              GPIO_NUM_16
+#define DHT11_START_LOW_US      20000
+#define DHT11_TIMEOUT_US        120
+#define DHT11_BIT_THRESHOLD_US  45
 
-static const char *TAG = "DHT11";
-static portMUX_TYPE dht_spinlock = portMUX_INITIALIZER_UNLOCKED;
+static bool initialized = false;
 
-static int wait_for_state(int state, int timeout_us)
+static bool wait_for_level(int level, uint32_t timeout_us)
 {
-    int us = 0;
-    while (gpio_get_level(DHT11_GPIO) != state) {
-        if (us >= timeout_us) {
-            return -1;
+    int64_t start_time = esp_timer_get_time();
+
+    while (gpio_get_level(DHT11_GPIO) != level) {
+        if ((esp_timer_get_time() - start_time) >= timeout_us) {
+            return false;
         }
-        ets_delay_us(1);
-        us++;
     }
-    return us;
+
+    return true;
 }
+
 
 esp_err_t dht11_init(void)
 {
@@ -34,73 +35,113 @@ esp_err_t dht11_init(void)
         .intr_type = GPIO_INTR_DISABLE
     };
 
-    gpio_config(&config);
+    esp_err_t err = gpio_config(&config);
+
+    if (err != ESP_OK) {
+        return err;
+    }
+
     gpio_set_level(DHT11_GPIO, 1);
+
+    initialized = true;
+
     return ESP_OK;
 }
 
+static esp_err_t read_byte(uint8_t *value)
+{
+    if (value == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t result = 0;
+
+    for (int i = 0; i < 8; i++) {
+
+        if (!wait_for_level(1, DHT11_TIMEOUT_US)) {
+            return ESP_ERR_TIMEOUT;
+        }
+
+        int64_t high_start = esp_timer_get_time();
+
+        if (!wait_for_level(0, DHT11_TIMEOUT_US)) {
+            return ESP_ERR_TIMEOUT;
+        }
+
+        int64_t high_duration =
+            esp_timer_get_time() - high_start;
+
+        result <<= 1;
+
+        if (high_duration > DHT11_BIT_THRESHOLD_US) {
+            result |= 1;
+        }
+    }
+
+    *value = result;
+
+    return ESP_OK;
+}
+
+
+static esp_err_t read_raw_data(uint8_t data[5])
+{
+    gpio_set_direction(DHT11_GPIO, GPIO_MODE_OUTPUT_OD);
+    gpio_set_level(DHT11_GPIO, 0);
+
+    esp_rom_delay_us(DHT11_START_LOW_US);
+
+    gpio_set_level(DHT11_GPIO, 1);
+    gpio_set_direction(DHT11_GPIO, GPIO_MODE_INPUT);
+
+    if (!wait_for_level(0, DHT11_TIMEOUT_US)) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    if (!wait_for_level(1, DHT11_TIMEOUT_US)) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    if (!wait_for_level(0, DHT11_TIMEOUT_US)) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    for (int i = 0; i < 5; i++) {
+        esp_err_t err = read_byte(&data[i]);
+
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
+    return ESP_OK;
+}
+
+
 esp_err_t dht11_read(int *humidity, int *temperature)
 {
+    if (temperature == NULL || humidity == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (!initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
     uint8_t data[5] = {0};
 
-    // Start signal (van kritične sekcije jer traje 20ms)
-    gpio_set_direction(DHT11_GPIO, GPIO_MODE_OUTPUT);
-    gpio_set_level(DHT11_GPIO, 0);
-    ets_delay_us(20000);
-    gpio_set_level(DHT11_GPIO, 1);
-    ets_delay_us(30);
-
-    gpio_set_direction(DHT11_GPIO, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(DHT11_GPIO, GPIO_PULLUP_ONLY);
-
-    // Ulazak u kritičnu sekciju da FreeRTOS ne bi poremetio tajming
-    portENTER_CRITICAL(&dht_spinlock);
-
-    if (wait_for_state(0, 100) < 0) {
-        portEXIT_CRITICAL(&dht_spinlock);
-        ESP_LOGE(TAG, "Timeout 1: Senzor ne odgovara (proveri pin/napajanje)");
-        return ESP_ERR_TIMEOUT;
-    }
-    if (wait_for_state(1, 100) < 0) {
-        portEXIT_CRITICAL(&dht_spinlock);
-        ESP_LOGE(TAG, "Timeout 2: Nema HIGH odziva senzora");
-        return ESP_ERR_TIMEOUT;
-    }
-    if (wait_for_state(0, 100) < 0) {
-        portEXIT_CRITICAL(&dht_spinlock);
-        ESP_LOGE(TAG, "Timeout 3: Senzor ne zapocinje slanje podataka");
-        return ESP_ERR_TIMEOUT;
+    esp_err_t err = read_raw_data(data);
+    if (err != ESP_OK) {
+        return err;
     }
 
-    for (int i = 0; i < 40; i++) {
-        if (wait_for_state(1, 70) < 0) {
-            portEXIT_CRITICAL(&dht_spinlock);
-            ESP_LOGE(TAG, "Timeout na bitu %d (cekanje HIGH)", i);
-            return ESP_ERR_TIMEOUT;
-        }
-
-        int duration = wait_for_state(0, 100);
-        if (duration < 0) {
-            portEXIT_CRITICAL(&dht_spinlock);
-            //ESP_LOGE(TAG, "Timeout na bitu %d (cekanje LOW)", i);
-            return ESP_ERR_TIMEOUT;
-        }
-
-        if (duration > 50) {
-            data[i / 8] |= (1 << (7 - (i % 8)));
-        }
-    }
-
-    portEXIT_CRITICAL(&dht_spinlock);
-
-    if (data[4] != ((data[0] + data[1] + data[2] + data[3]) & 0xFF)) {
-        ESP_LOGE(TAG, "Greska u Checksum-u! Primljeno: %02X %02X %02X %02X (CRC: %02X)",
-                 data[0], data[1], data[2], data[3], data[4]);
+    uint8_t checksum = (uint8_t)(data[0] + data[1] + data[2] + data[3]);
+    if (checksum != data[4]) {
         return ESP_ERR_INVALID_CRC;
     }
 
-    *humidity = data[0];
-    *temperature = data[2];
+    *humidity = (int)data[0];
+    *temperature = (float)data[2] + ((float)data[3] / 10.0f);
 
     return ESP_OK;
 }
