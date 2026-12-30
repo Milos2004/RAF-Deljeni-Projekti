@@ -25,7 +25,7 @@
     "--query-driver=**",
     "--compile-commands-dir=/home/student/Projekat/RAF-Deljeni-Projekti/IoT - Pametni digitalni sat sa web sinhronizacijom i alarmom/build"
   ],
-  "idf.currentSetup": "/home/student/.espressif/v6.1/esp-idf",
+  "idf.currentSetup": "/home/luka/.espressif/v6.1.1/esp-idf",
   "idf.port": "/dev/ttyACM0",
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
