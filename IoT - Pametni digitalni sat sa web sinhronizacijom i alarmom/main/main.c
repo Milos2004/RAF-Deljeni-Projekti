@@ -18,6 +18,10 @@
 #include "Diode.h"
 #include "MQ7.h"
 
+#include "http_client.h"
+#include "services.h"
+#include "mqtt_manager.h"
+
 static const char *TAG = "SMART_CLOCK";
 
 #define TEMP_THRESHOLD 30.0f
@@ -225,6 +229,50 @@ void ui_task(void *pvParameters)
     }
 }
 
+// 4. TASK: Slanje podataka na backend svakih 1 sekundu
+void http_task(void *pvParameters)
+{
+    (void)pvParameters;
+
+    while (1) {
+
+        if (wifi_manager_is_connected()) {
+
+            system_state_t local_state;
+
+            if (xSemaphoreTake(state_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+
+                local_state = sys_state;
+                xSemaphoreGive(state_mutex);
+
+                esp_err_t err = send_data(
+                    local_state.temperature,
+                    local_state.humidity,
+                    local_state.dht_valid,
+                    local_state.light_val,
+                    local_state.mq7_val
+                );
+
+                if (err == ESP_OK) {
+                    ESP_LOGI(TAG, "Podaci su uspesno poslati na server.");
+                } else {
+                    ESP_LOGE(TAG, "Slanje podataka nije uspelo: %s",
+                             esp_err_to_name(err));
+                }
+
+            } else {
+                ESP_LOGW(TAG, "http_task nije uspeo da uzme state_mutex");
+            }
+
+        } else {
+            ESP_LOGW(TAG, "Wi-Fi nije povezan. Podaci nisu poslati.");
+        }
+
+        // Cekanje 1 sekundu nakon zavrsetka slanja
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
 void app_main(void)
 {
     // 1. NVS inicijalizacija
@@ -251,7 +299,7 @@ void app_main(void)
     diode_init();
     mq7_init();
 
-    // 4. Wi-Fi + SNTP sa ispisom tačne greške
+    // 4. Wi-Fi + SNTP + MQTT sa ispisom tačne greške
     esp_err_t w_init = wifi_manager_init();
     esp_err_t w_start = (w_init == ESP_OK) ? wifi_manager_start() : w_init;
     if (w_init == ESP_OK && w_start == ESP_OK) {
@@ -266,8 +314,22 @@ void app_main(void)
                  esp_err_to_name(w_init), esp_err_to_name(w_start));
     }
 
+    // Pokretanje MQTT klijenta
+    esp_err_t m_init = mqtt_manager_init();
+    if (m_init == ESP_OK) {
+        esp_err_t m_start = mqtt_manager_start();
+        if (m_start == ESP_OK) {
+            ESP_LOGI(TAG, "MQTT klijent je pokrenut.");
+        } else {
+            ESP_LOGE(TAG, "mqtt_manager_start greska: %s", esp_err_to_name(m_start));
+        }
+    } else {
+        ESP_LOGE(TAG, "mqtt_manager_init greska: %s", esp_err_to_name(m_init));
+    }
+
     // 5. Tek na kraju taskovi (i dht_task zakucan na core 1)
     xTaskCreatePinnedToCore(dht_task,   "dht_task",   4096, NULL, 2, NULL, 1);
     xTaskCreatePinnedToCore(light_task, "light_task", 2048, NULL, 3, NULL, 0);
     xTaskCreatePinnedToCore(ui_task,    "ui_task",    4096, NULL, 5, NULL, 0);
+    xTaskCreatePinnedToCore(http_task,  "http_task",  8192, NULL, 4, NULL, 0);
 }
