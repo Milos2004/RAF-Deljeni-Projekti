@@ -7,11 +7,11 @@
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 
-static const char *TAG = "HTTPS_CLIENT";
+static const char TAG = "HTTPS_CLIENT";
 
-#define HTTPS_SERVER_URL "http://172.25.151.72:9091/device/sensor-telemetry"
+#define HTTPS_SERVER_URL "http://10.161.83.155:9091/device/sensor-telemetry"
 
-esp_err_t https_client_send_sensor_data(char *json_data, int length)
+esp_err_t https_client_send_sensor_data(charjson_data, int length)
 {
     esp_http_client_config_t config = {
         .url = HTTPS_SERVER_URL,
@@ -22,7 +22,7 @@ esp_err_t https_client_send_sensor_data(char *json_data, int length)
         .buffer_size = 4096,
         .buffer_size_tx = 2048,
     };
-    
+
     esp_http_client_handle_t client = esp_http_client_init(&config);
 
     if (client == NULL)
