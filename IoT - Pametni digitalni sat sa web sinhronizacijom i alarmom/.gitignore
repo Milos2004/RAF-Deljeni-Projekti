@@ -79,3 +79,5 @@ Desktop.ini
 
 # Ignored project files
 backend/src/main/java/com/example/homesec/controller/AIController.java
+
+backend/src/main/resources/application.properties
