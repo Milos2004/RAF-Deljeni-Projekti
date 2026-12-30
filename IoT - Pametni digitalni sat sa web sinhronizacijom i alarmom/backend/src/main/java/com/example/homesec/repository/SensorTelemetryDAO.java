@@ -4,17 +4,17 @@ import com.example.homesec.persistence.SensorTelemetry;
 import com.example.homesec.persistence.stats.HourlyTempHumStats;
 import com.example.homesec.persistence.stats.TempHumBucket;
 import com.example.homesec.persistence.stats.TempHumGapfill;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
-import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
-public interface SensorTelemetryDAO extends CrudRepository<SensorTelemetry, Long> {
+public interface SensorTelemetryDAO extends JpaRepository<SensorTelemetry, Long> {
 
     @Query(value = """
             SELECT 
@@ -22,6 +22,8 @@ public interface SensorTelemetryDAO extends CrudRepository<SensorTelemetry, Long
                 time_bucket('5 minutes', created) AS bucket,
                 ROUND(AVG(temperature)::numeric, 2)::float AS avgTemp,
                 ROUND(AVG(humidity)::numeric, 2)::float AS avgHumidity,
+                ROUND(AVG(mq7_val)::numeric, 2)::float AS avgMq7,
+                ROUND(AVG(light_val)::numeric, 2)::float AS avgLight,
                 COUNT(*)::bigint AS totalReadings
             FROM sensor_telemetry
             WHERE created >= NOW() - INTERVAL '24 hours'
@@ -49,7 +51,16 @@ public interface SensorTelemetryDAO extends CrudRepository<SensorTelemetry, Long
             v.bucket,
             v.avgTemp,
             v.maxTemp,
-            v.minTemp
+            v.minTemp,
+            v.avgHum,
+            v.maxHum,
+            v.minHum,
+            v.avgMq7,
+            v.maxMq7,
+            v.minMq7,
+            v.avgLight,
+            v.maxLight,
+            v.minLight
         )
         FROM HourlyTempHumStatsView v
         WHERE v.licence = :licence
@@ -60,4 +71,7 @@ public interface SensorTelemetryDAO extends CrudRepository<SensorTelemetry, Long
             @Param("licence") String licence,
             @Param("start") Instant start
     );
+
+    Optional<SensorTelemetry> findTopByOrderByCreatedDesc();
+
 }

@@ -18,5 +18,8 @@ public class TempHumBucket {
     private Instant bucket;
     private Double avgTemp;
     private Double avgHumidity;
+    private Double avgMq7;
+    private Double avgLight;
     private Long totalReadings;
+
 }

@@ -2,12 +2,15 @@ package com.example.homesec.controller;
 
 import com.example.homesec.exception.HomesecException;
 import com.example.homesec.controller.model.SensorTelemetryDTO;
+import com.example.homesec.persistence.SensorTelemetry;
 import com.example.homesec.service.SensorTelemetryService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.antlr.v4.runtime.misc.NotNull;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/device")
@@ -33,8 +36,10 @@ public class DeviceController {
     }
 
     @GetMapping("/latest")
-    public ResponseEntity<List<SensorTelemetry>> getLatestTelemetry() {
-        return ResponseEntity.ok(sensorTelemetryService.getAll());
+    public ResponseEntity<SensorTelemetry> getLatestTelemetry() {
+        return sensorTelemetryService.getLatest()
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
     }
 
 }

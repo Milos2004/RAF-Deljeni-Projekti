@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @AllArgsConstructor
@@ -66,6 +67,10 @@ public class SensorTelemetryService {
 
     public List<SensorTelemetry> getAll() {
         return sensorTelemetryDAO.findAll();
+    }
+
+    public Optional<SensorTelemetry> getLatest() {
+        return sensorTelemetryDAO.findTopByOrderByCreatedDesc();
     }
 
 }
