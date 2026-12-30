@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IoT System Dashboard</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <header>
+        <h1><i class="fa-solid fa-microchip"></i> IoT System Dashboard</h1>
+        <div class="status-badge">
+            <span id="status-dot" class="dot offline"></span>
+            <span id="status-text">Povezivanje...</span>
+        </div>
+    </header>
+
+    <main>
+        <section class="sensor-grid">
+            <div class="card temp">
+                <i class="fa-solid fa-temperature-high icon"></i>
+                <h2>Temperatura</h2>
+                <p id="temperature" class="value">—</p>
+            </div>
+
+            <div class="card hum">
+                <i class="fa-solid fa-droplet icon"></i>
+                <h2>Vlažnost</h2>
+                <p id="humidity" class="value">—</p>
+            </div>
+
+            <div class="card light">
+                <i id="light-icon" class="fa-regular fa-sun icon"></i>
+                <h2>Osvetljenje</h2>
+                <p id="light" class="value">—</p>
+            </div>
+
+            <div class="card gas">
+                <i class="fa-solid fa-smog icon"></i>
+                <h2>Gas / CO (MQ-7)</h2>
+                <p id="mq7" class="value">—</p>
+            </div>
+        </section>
+
+        <section class="card weather-card">
+            <div class="weather-header">
+                <h2><i class="fa-solid fa-cloud-sun"></i> Spoljna prognoza</h2>
+                <span id="weather-location" class="loc-tag">Učitavanje lokacije...</span>
+            </div>
+            <div class="weather-grid">
+                <div class="weather-item">
+                    <span class="label">Trenutno</span>
+                    <strong id="ext-temp">—</strong>
+                </div>
+                <div class="weather-item">
+                    <span class="label">Vlažnost</span>
+                    <strong id="ext-hum">—</strong>
+                </div>
+                <div class="weather-item">
+                    <span class="label">Dnevni min</span>
+                    <strong id="ext-min">—</strong>
+                </div>
+                <div class="weather-item">
+                    <span class="label">Dnevni max</span>
+                    <strong id="ext-max">—</strong>
+                </div>
+            </div>
+        </section>
+
+        <section class="card chart-card">
+            <div class="chart-header">
+                <h2><i class="fa-solid fa-chart-line"></i> Dnevni trend (24h, na 5 min)</h2>
+                <button type="button" class="refresh-btn" onclick="ucitajStatistike()">
+                    <i class="fa-solid fa-rotate-right"></i> Osveži
+                </button>
+            </div>
+            <div class="chart-container">
+                <canvas id="trendChart"></canvas>
+            </div>
+        </section>
+
+        <section class="card ai-card">
+            <div class="ai-header">
+                <h2><i class="fa-solid fa-wand-magic-sparkles"></i> AI Savetnik (Groq)</h2>
+            </div>
+            <div id="ai-response" class="ai-response">
+                Postavi pitanje o uslovima u sobi ili klikni na jedno od brzih pitanja ispod.
+            </div>
+            <div class="ai-quick">
+                <button type="button" onclick="pitajAi('Kakav je kvalitet vazduha u sobi i da li treba da provetrim?')">Da li da provetrim?</button>
+                <button type="button" onclick="pitajAi('Da li je temperatura i vlažnost idealna za rad i spavanje?')">Udobnost sobe</button>
+                <button type="button" onclick="pitajAi('Daj mi kratak savet na osnovu svih senzora.')">Opšti savet</button>
+            </div>
+            <form id="ai-form" class="ai-form">
+                <input id="ai-input" type="text" placeholder="Pitaj AI nešto o tvojoj sobi..." required />
+                <button type="submit" id="ai-send"><i class="fa-solid fa-paper-plane"></i></button>
+            </form>
+        </section>
+    </main>
+
+    <script src="script.js"></script>
+</body>
+</html>
